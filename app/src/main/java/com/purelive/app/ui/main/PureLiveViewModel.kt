@@ -133,6 +133,7 @@ class PureLiveViewModel(application: Application) : AndroidViewModel(application
     private var vodLoadJob: Job? = null
     private var liveResolveJob: Job? = null
     private var vodResolveJob: Job? = null
+    private var liveTokenRetriedKey: String? = null
 
     init {
         viewModelScope.launch {
@@ -181,18 +182,19 @@ class PureLiveViewModel(application: Application) : AndroidViewModel(application
                 val groupChannels = channels.filter { it.group == initialGroup }
                 val firstChannel = _liveState.value.currentChannel ?: groupChannels.firstOrNull()
 
-                _liveState.update {
-                    it.copy(
+                _liveState.update { prev ->
+                    val keepPlaying = prev.currentChannel != null && prev.isPlaybackStarted
+                    prev.copy(
                         isLoading = false,
                         error = null,
                         groups = groups,
                         selectedGroup = initialGroup,
                         allChannels = channels,
                         filteredChannels = groupChannels,
-                        currentChannel = firstChannel,
-                        currentLineIndex = 0,
-                        isPlaybackStarted = false,
-                        resolvedStreamUrl = ""
+                        currentChannel = if (keepPlaying) prev.currentChannel else firstChannel,
+                        currentLineIndex = if (keepPlaying) prev.currentLineIndex else 0,
+                        isPlaybackStarted = keepPlaying,
+                        resolvedStreamUrl = if (keepPlaying) prev.resolvedStreamUrl else ""
                     )
                 }
             } catch (e: Throwable) {
@@ -212,6 +214,7 @@ class PureLiveViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectLiveChannel(channel: LiveChannel, lineIndex: Int = 0, autoStart: Boolean = false) {
+        liveTokenRetriedKey = null
         val safeLineIdx = lineIndex.coerceIn(0, (channel.lines.size - 1).coerceAtLeast(0))
 
         _liveState.update {
@@ -254,10 +257,16 @@ class PureLiveViewModel(application: Application) : AndroidViewModel(application
     fun autoSwitchNextLiveLineOnError() {
         val state = _liveState.value
         val current = state.currentChannel ?: return
+        val retryKey = "${current.id}_${state.currentLineIndex}"
         if (current.lines.size > 1 && state.currentLineIndex + 1 < current.lines.size) {
             selectLiveChannel(current, state.currentLineIndex + 1, autoStart = true)
-        } else {
+        } else if (liveTokenRetriedKey != retryKey) {
+            liveTokenRetriedKey = retryKey
             startLivePlayback(forceRefreshToken = true)
+        } else {
+            _liveState.update {
+                it.copy(isResolvingStream = false, error = "当前频道所有线路暂不可用，请切换其他频道")
+            }
         }
     }
 
@@ -634,6 +643,19 @@ class PureLiveViewModel(application: Application) : AndroidViewModel(application
 
     private fun installApk(context: Context, apkFile: File) {
         try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                !context.packageManager.canRequestPackageInstalls()
+            ) {
+                Toast.makeText(context, "请先开启“允许安装未知应用”权限后重试", Toast.LENGTH_LONG).show()
+                val permIntent = Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(permIntent)
+                return
+            }
             val apkUri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",

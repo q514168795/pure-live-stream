@@ -434,11 +434,19 @@ fun VodPlayerDetailOverlay(
     val currentEpisode = currentSource?.episodes?.getOrNull(playerState.selectedEpisodeIndex)
     val isFav = favorites.any { it.itemId == "vod_${vod.id}" }
 
+    val latestOnNextEpisode by androidx.compose.runtime.rememberUpdatedState(onNextEpisode)
     val playerManager = remember {
         ExoPlayerManager(
             context = context,
+            onPlaybackError = { err ->
+                android.widget.Toast.makeText(
+                    context,
+                    "播放异常 (${err.errorCodeName})，请尝试切换其他线路",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            },
             onPlaybackEnded = {
-                onNextEpisode()
+                latestOnNextEpisode()
             }
         )
     }

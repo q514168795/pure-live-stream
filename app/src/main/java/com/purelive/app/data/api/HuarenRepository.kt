@@ -652,9 +652,10 @@ class HuarenRepository(context: Context) {
                 .url("https://api.github.com/repos/q514168795/pure-live-stream/releases/latest")
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "PureStream-App")
-            val resp = okHttp.newCall(reqBuilder.build()).execute()
-            if (!resp.isSuccessful) return@withContext null
-            val bodyStr = resp.body?.string().orEmpty()
+            val bodyStr = okHttp.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                resp.body?.string().orEmpty()
+            }
             if (bodyStr.isBlank()) return@withContext null
 
             val json = JSONObject(bodyStr)
@@ -697,7 +698,7 @@ class HuarenRepository(context: Context) {
 
             val versionName = tagName.trimStart('v', 'V').ifBlank { releaseName }
             val cleanChangelog = releaseBody.replace(Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL), "").trim()
-            val effectiveDownloadUrl = apkAssetUrl.ifBlank { apkDownloadUrl }
+            val effectiveDownloadUrl = apkDownloadUrl.ifBlank { apkAssetUrl }
 
             com.purelive.app.data.model.UpdateInfo(
                 latestVersionCode = versionCode,
@@ -722,27 +723,28 @@ class HuarenRepository(context: Context) {
                 .url(downloadUrl)
                 .header("User-Agent", "PureStream-App")
                 .header("Accept", "application/octet-stream")
-            val resp = okHttp.newCall(reqBuilder.build()).execute()
-            if (!resp.isSuccessful) return@withContext false
-            val body = resp.body ?: return@withContext false
-            val contentLength = body.contentLength()
-            destFile.parentFile?.mkdirs()
-            if (destFile.exists()) destFile.delete()
+            okHttp.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext false
+                val body = resp.body ?: return@withContext false
+                val contentLength = body.contentLength()
+                destFile.parentFile?.mkdirs()
+                if (destFile.exists()) destFile.delete()
 
-            body.byteStream().use { input ->
-                destFile.outputStream().use { output ->
-                    val buffer = ByteArray(16384)
-                    var bytesRead: Int
-                    var totalBytesRead = 0L
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        output.write(buffer, 0, bytesRead)
-                        totalBytesRead += bytesRead
-                        if (contentLength > 0) {
-                            val progress = ((totalBytesRead * 100) / contentLength).toInt()
-                            onProgress(progress.coerceIn(0, 100))
+                body.byteStream().use { input ->
+                    destFile.outputStream().use { output ->
+                        val buffer = ByteArray(16384)
+                        var bytesRead: Int
+                        var totalBytesRead = 0L
+                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                            output.write(buffer, 0, bytesRead)
+                            totalBytesRead += bytesRead
+                            if (contentLength > 0) {
+                                val progress = ((totalBytesRead * 100) / contentLength).toInt()
+                                onProgress(progress.coerceIn(0, 100))
+                            }
                         }
+                        output.flush()
                     }
-                    output.flush()
                 }
             }
             destFile.exists() && destFile.length() > 0
@@ -778,13 +780,20 @@ class HuarenRepository(context: Context) {
                 "[User Feedback] " + content.replace("\n", " ").ifBlank { "Issue report" }
             }
 
-            val jsonPayload = JSONObject().apply {
-                put("title", titleText)
-                put("body", bodyMarkdown)
+            withContext(Dispatchers.Main) {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("PureLiveFeedback", bodyMarkdown))
+                val issueUri = Uri.parse("https://github.com/q514168795/pure-live-stream/issues/new")
+                    .buildUpon()
+                    .appendQueryParameter("title", titleText)
+                    .appendQueryParameter("body", bodyMarkdown)
+                    .build()
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, issueUri).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
             }
-
-            // Anonymous feedback via issues requires user authentication or server proxy. Return false gracefully.
-            false
+            true
         } catch (_: Throwable) {
             false
         }

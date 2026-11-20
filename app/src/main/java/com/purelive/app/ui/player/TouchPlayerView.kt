@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -149,9 +150,14 @@ fun TouchPlayerView(
     var isBuffering by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
-    var selectedSpeed by remember { mutableFloatStateOf(1.0f) }
+    var selectedSpeed by remember {
+        mutableFloatStateOf(playerManager.exoPlayer.playbackParameters.speed)
+    }
     var showSpeedMenu by remember { mutableStateOf(false) }
-    var isPortraitVideo by remember { mutableStateOf(false) }
+    var isPortraitVideo by remember {
+        val vs = playerManager.exoPlayer.videoSize
+        mutableStateOf(vs.width > 0 && vs.height > 0 && vs.height > vs.width)
+    }
 
     // Auto-Pause when app is minimized or backgrounded
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -165,6 +171,19 @@ fun TouchPlayerView(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Restore system brightness override when leaving player
+    DisposableEffect(activity) {
+        onDispose {
+            activity?.window?.let { win ->
+                val lp = win.attributes
+                if (lp.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    win.attributes = lp
+                }
+            }
         }
     }
 
@@ -279,6 +298,12 @@ fun TouchPlayerView(
                         totalDy = 0f
                         gestureType = GestureType.NONE
                         seekTargetMs = playerManager.exoPlayer.currentPosition.coerceAtLeast(0L)
+                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        volumeFraction = curVol.toFloat() / maxVol.toFloat()
+                        activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f }?.let {
+                            brightnessLevel = it
+                        }
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()

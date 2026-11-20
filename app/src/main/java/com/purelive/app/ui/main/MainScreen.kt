@@ -431,6 +431,14 @@ fun BugFeedbackDialog(
     var feedbackText by remember { mutableStateOf("") }
     var isSubmitting by remember { mutableStateOf(false) }
 
+    val appVersionName = remember(context) {
+        try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.2"
+        } catch (_: Throwable) {
+            "1.0.2"
+        }
+    }
+
     val deviceInfo = remember {
         "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}"
     }
@@ -543,7 +551,7 @@ fun BugFeedbackDialog(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Pure Stream v1.0.0 · $deviceInfo",
+                            text = "Pure Stream v$appVersionName · $deviceInfo",
                             color = colors.textSecondary,
                             fontSize = 11.sp
                         )
@@ -592,7 +600,7 @@ fun BugFeedbackDialog(
                                 } else {
                                     // Copy to clipboard fallback
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val clip = ClipData.newPlainText("Feedback", "Pure Stream v1.0.0\n$deviceInfo\n\n$feedbackText")
+                                    val clip = ClipData.newPlainText("Feedback", "Pure Stream v$appVersionName\n$deviceInfo\n\n$feedbackText")
                                     cm.setPrimaryClip(clip)
                                     Toast.makeText(
                                         context,
